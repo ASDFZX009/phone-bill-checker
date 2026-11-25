@@ -1,0 +1,413 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'customer_bills_page.dart';
+import 'util.dart';
+
+/// ฝั่ง admin: แท็บลูกค้า และแท็บบิลรายเดือน
+class AdminHome extends StatelessWidget {
+  const AdminHome({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('ผู้ดูแลระบบ'),
+          actions: [
+            IconButton(
+              tooltip: 'ออกจากระบบ',
+              icon: const Icon(Icons.logout),
+              onPressed: () async {
+                await db.auth.signOut();
+                if (context.mounted) Navigator.pop(context);
+              },
+            ),
+          ],
+          bottom: const TabBar(tabs: [
+            Tab(icon: Icon(Icons.people_alt_outlined), text: 'ลูกค้า'),
+            Tab(icon: Icon(Icons.calendar_month_outlined), text: 'บิลรายเดือน'),
+          ]),
+        ),
+        body: const TabBarView(children: [CustomersTab(), MonthlyBillsTab()]),
+      ),
+    );
+  }
+}
+
+// ───────────────────────── ลูกค้า ─────────────────────────
+
+class CustomersTab extends StatefulWidget {
+  const CustomersTab({super.key});
+
+  @override
+  State<CustomersTab> createState() => _CustomersTabState();
+}
+
+class _CustomersTabState extends State<CustomersTab> {
+  List<Customer> _customers = [];
+  Map<String, double> _owed = {};
+  Map<String, int> _overdue = {};
+  String _query = '';
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final cs = await db.from('customers').select().order('phone');
+      final bs = await db.from('bills').select('id, phone, bill_month, amount, due_date, paid_at').isFilter('paid_at', null);
+      final owed = <String, double>{};
+      final overdue = <String, int>{};
+      for (final row in bs) {
+        final b = Bill.fromJson(row);
+        owed[b.phone] = (owed[b.phone] ?? 0) + b.amount;
+        if (b.overdue) overdue[b.phone] = (overdue[b.phone] ?? 0) + 1;
+      }
+      setState(() {
+        _customers = cs.map(Customer.fromJson).toList();
+        _owed = owed;
+        _overdue = overdue;
+      });
+    } catch (e) {
+      if (mounted) showMsg(context, errorText(e), error: true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _edit([Customer? c]) async {
+    final saved = await showDialog<bool>(context: context, builder: (_) => CustomerDialog(customer: c));
+    if (saved == true) _load();
+  }
+
+  Future<void> _delete(Customer c) async {
+    final ok = await confirmDialog(context, 'ลบลูกค้า',
+        'ลบ ${c.name} (${phoneLabel(c.phone)}) และบิลทั้งหมดของเบอร์นี้? ย้อนกลับไม่ได้');
+    if (!ok) return;
+    try {
+      await db.from('customers').delete().eq('phone', c.phone);
+      if (mounted) showMsg(context, 'ลบ ${c.name} แล้ว');
+      _load();
+    } catch (e) {
+      if (mounted) showMsg(context, errorText(e), error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _query.trim();
+    final list = _customers
+        .where((c) => q.isEmpty || c.name.contains(q) || c.phone.contains(onlyDigits(q).isEmpty ? q : onlyDigits(q)))
+        .toList();
+    final totalOwed = _owed.values.fold<double>(0, (a, b) => a + b);
+    final overduePeople = _overdue.length;
+
+    return Scaffold(
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _edit(),
+        icon: const Icon(Icons.person_add_alt_1),
+        label: const Text('เพิ่มลูกค้า'),
+      ),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+          children: [
+            Row(children: [
+              Expanded(child: _stat('ลูกค้า', '${_customers.length} เบอร์', Icons.people_alt, Colors.teal)),
+              const SizedBox(width: 10),
+              Expanded(child: _stat('ค้างเกินกำหนด', '$overduePeople เบอร์', Icons.warning_amber, Colors.red)),
+              const SizedBox(width: 10),
+              Expanded(child: _stat('ยอดค้างรวม', '${money(totalOwed)} ฿', Icons.payments_outlined, Colors.orange)),
+            ]),
+            const SizedBox(height: 12),
+            TextField(
+              decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'ค้นหาชื่อหรือเบอร์', isDense: true),
+              onChanged: (v) => setState(() => _query = v),
+            ),
+            const SizedBox(height: 12),
+            if (_loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
+            if (!_loading && list.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('ไม่พบลูกค้า'))),
+            ...list.map((c) {
+              final owed = _owed[c.phone] ?? 0;
+              final od = _overdue[c.phone] ?? 0;
+              final color = od > 0 ? Colors.red.shade700 : owed > 0 ? const Color(0xFFB45309) : Colors.green.shade700;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Card(
+                  child: ListTile(
+                    onTap: () async {
+                      await Navigator.push(context, MaterialPageRoute(builder: (_) => CustomerBillsPage(customer: c)));
+                      _load();
+                    },
+                    leading: CircleAvatar(child: Text(c.name.characters.first)),
+                    title: Text(c.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Text('${phoneLabel(c.phone)} · ${c.package}'),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
+                        Text(owed > 0 ? '${money(owed)} ฿' : 'ไม่มียอดค้าง',
+                            style: TextStyle(color: color, fontWeight: FontWeight.bold)),
+                        if (od > 0) Text('ค้าง $od เดือน', style: TextStyle(color: color, fontSize: 12)),
+                      ]),
+                      PopupMenuButton<String>(
+                        onSelected: (v) => v == 'edit' ? _edit(c) : _delete(c),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'edit', child: Text('แก้ไข')),
+                          PopupMenuItem(value: 'delete', child: Text('ลบ')),
+                        ],
+                      ),
+                    ]),
+                  ),
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _stat(String label, String value, IconData icon, Color color) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(icon, color: color, size: 20),
+            const SizedBox(height: 6),
+            Text(label, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+            FittedBox(child: Text(value, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+          ]),
+        ),
+      );
+}
+
+class CustomerDialog extends StatefulWidget {
+  final Customer? customer;
+  const CustomerDialog({super.key, this.customer});
+
+  @override
+  State<CustomerDialog> createState() => _CustomerDialogState();
+}
+
+class _CustomerDialogState extends State<CustomerDialog> {
+  late final _phone = TextEditingController(text: widget.customer?.phone ?? '');
+  late final _name = TextEditingController(text: widget.customer?.name ?? '');
+  late final _package = TextEditingController(text: widget.customer?.package ?? 'รายเดือน');
+  late final _fee = TextEditingController(
+      text: widget.customer == null ? '' : widget.customer!.monthlyFee.toStringAsFixed(0));
+  String? _error;
+  bool _saving = false;
+
+  Future<void> _save() async {
+    final phone = onlyDigits(_phone.text);
+    final fee = double.tryParse(_fee.text.trim());
+    if (phone.length != 10 || !phone.startsWith('0')) { setState(() => _error = 'เบอร์โทรต้องมี 10 หลัก ขึ้นต้นด้วย 0'); return; }
+    if (_name.text.trim().isEmpty) { setState(() => _error = 'กรุณากรอกชื่อ'); return; }
+    if (fee == null || fee < 0) { setState(() => _error = 'ค่าบริการรายเดือนต้องเป็นตัวเลข'); return; }
+    setState(() => _saving = true);
+    final data = {'name': _name.text.trim(), 'package': _package.text.trim(), 'monthly_fee': fee};
+    try {
+      if (widget.customer == null) {
+        await db.from('customers').insert({'phone': phone, ...data});
+      } else {
+        await db.from('customers').update(data).eq('phone', widget.customer!.phone);
+      }
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      setState(() {
+        _saving = false;
+        _error = errorText(e).contains('ซ้ำ') ? 'มีเบอร์นี้ในระบบแล้ว' : errorText(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final editing = widget.customer != null;
+    return AlertDialog(
+      title: Text(editing ? 'แก้ไขลูกค้า' : 'เพิ่มลูกค้า'),
+      content: SizedBox(
+        width: 360,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+            controller: _phone,
+            enabled: !editing,
+            keyboardType: TextInputType.phone,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)],
+            decoration: const InputDecoration(labelText: 'เบอร์โทร (10 หลัก)'),
+          ),
+          const SizedBox(height: 10),
+          TextField(controller: _name, decoration: const InputDecoration(labelText: 'ชื่อ-นามสกุล')),
+          const SizedBox(height: 10),
+          TextField(controller: _package, decoration: const InputDecoration(labelText: 'แพ็กเกจ')),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _fee,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: 'ค่าบริการรายเดือน (บาท)'),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            Text(_error!, style: TextStyle(color: Colors.red.shade700)),
+          ],
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('ยกเลิก')),
+        FilledButton(onPressed: _saving ? null : _save, child: const Text('บันทึก')),
+      ],
+    );
+  }
+}
+
+// ───────────────────────── บิลรายเดือน ─────────────────────────
+
+class MonthlyBillsTab extends StatefulWidget {
+  const MonthlyBillsTab({super.key});
+
+  @override
+  State<MonthlyBillsTab> createState() => _MonthlyBillsTabState();
+}
+
+class _MonthlyBillsTabState extends State<MonthlyBillsTab> {
+  final _months = recentMonths();
+  late DateTime _month = DateTime(DateTime.now().year, DateTime.now().month, 1);
+  List<Bill> _bills = [];
+  bool _loading = true;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final rows = await db
+          .from('bills')
+          .select('id, phone, bill_month, amount, due_date, paid_at, customers(name)')
+          .eq('bill_month', isoDate(_month))
+          .order('phone');
+      setState(() => _bills = rows.map(Bill.fromJson).toList());
+    } catch (e) {
+      if (mounted) showMsg(context, errorText(e), error: true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _createAll() async {
+    setState(() => _busy = true);
+    try {
+      final n = await db.rpc('create_month_bills', params: {'p_month': isoDate(_month), 'p_due_day': 15});
+      if (mounted) {
+        showMsg(context, n == 0 ? 'ทุกเบอร์มีบิลเดือนนี้แล้ว' : 'ออกบิล${monthLabel(_month)} ใหม่ $n รายการ');
+      }
+      _load();
+    } catch (e) {
+      if (mounted) showMsg(context, errorText(e), error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _togglePaid(Bill b, bool paid) async {
+    try {
+      await db.from('bills').update({'paid_at': paid ? DateTime.now().toUtc().toIso8601String() : null}).eq('id', b.id);
+      _load();
+    } catch (e) {
+      if (mounted) showMsg(context, errorText(e), error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final paidCount = _bills.where((b) => b.paid).length;
+    final owed = _bills.where((b) => !b.paid).fold<double>(0, (s, b) => s + b.amount);
+    final collected = _bills.where((b) => b.paid).fold<double>(0, (s, b) => s + b.amount);
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Row(children: [
+            Expanded(
+              child: DropdownButtonFormField<DateTime>(
+                initialValue: _month,
+                decoration: const InputDecoration(labelText: 'เดือน', isDense: true),
+                items: _months.map((m) => DropdownMenuItem(value: m, child: Text(monthLabel(m)))).toList(),
+                onChanged: (m) {
+                  if (m == null) return;
+                  setState(() => _month = m);
+                  _load();
+                },
+              ),
+            ),
+            const SizedBox(width: 10),
+            FilledButton.icon(
+              onPressed: _busy ? null : _createAll,
+              icon: const Icon(Icons.post_add),
+              label: const Text('ออกบิลให้ทุกเบอร์'),
+            ),
+          ]),
+          const SizedBox(height: 6),
+          const Text('ออกบิลเดือนที่เลือกให้ลูกค้าทุกคนตามค่าบริการรายเดือน ครบกำหนดวันที่ 15 ของเดือนถัดไป (เบอร์ที่มีบิลแล้วจะข้าม)',
+              style: TextStyle(fontSize: 12, color: Colors.black54)),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+                _mini('จ่ายแล้ว', '$paidCount/${_bills.length}', Colors.green.shade700),
+                _mini('เก็บได้', '${money(collected)} ฿', Colors.teal.shade700),
+                _mini('ยังค้าง', '${money(owed)} ฿', Colors.red.shade700),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (_loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
+          if (!_loading && _bills.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(24),
+              child: Center(child: Text('ยังไม่มีบิล${monthLabel(_month)} กด "ออกบิลให้ทุกเบอร์" เพื่อสร้าง')),
+            ),
+          ..._bills.map((b) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Card(
+                  child: SwitchListTile(
+                    value: b.paid,
+                    onChanged: (v) => _togglePaid(b, v),
+                    title: Text('${b.customerName ?? '-'} · ${phoneLabel(b.phone)}'),
+                    subtitle: Text(
+                      b.paid
+                          ? 'จ่ายแล้ว ${dateLabel(b.paidAt!)}'
+                          : b.overdue
+                              ? 'เกินกำหนด (${dateLabel(b.dueDate)})'
+                              : 'ครบกำหนด ${dateLabel(b.dueDate)}',
+                      style: TextStyle(
+                          color: b.paid ? Colors.green.shade700 : b.overdue ? Colors.red.shade700 : const Color(0xFFB45309)),
+                    ),
+                    secondary: Text('${money(b.amount)} ฿', style: const TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ),
+              )),
+        ],
+      ),
+    );
+  }
+
+  Widget _mini(String label, String value, Color color) => Column(children: [
+        Text(label, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+        const SizedBox(height: 2),
+        Text(value, style: TextStyle(fontWeight: FontWeight.bold, color: color)),
+      ]);
+}

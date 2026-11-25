@@ -1,0 +1,6 @@
+{
+  "installCommand": "echo 'Flutter SDK will be installed in the build step'",
+  "buildCommand": "bash scripts/vercel_build.sh",
+  "outputDirectory": "build/web",
+  "framework": null
+}
