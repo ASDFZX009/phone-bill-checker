@@ -21,5 +21,9 @@ if [ ! -f web/index.html ]; then
   flutter create . --project-name phone_bill --org com.example --platforms web
 fi
 
+# ชื่อแท็บและภาษาของหน้าเว็บ
+sed -i 's#<title>phone_bill</title>#<title>เช็กบิลมือถือ</title>#; s#content="A new Flutter project."#content="ตรวจสอบยอดค่าใช้จ่ายโทรศัพท์"#; s#<html>#<html lang="th">#' web/index.html
+sed -i 's#"name": "phone_bill"#"name": "เช็กบิลมือถือ"#; s#"short_name": "phone_bill"#"short_name": "เช็กบิล"#' web/manifest.json || true
+
 flutter pub get
 flutter build web --release
