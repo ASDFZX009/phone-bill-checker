@@ -2,6 +2,11 @@
 # Build Flutter web บน Vercel (Vercel ไม่มี Flutter ติดตั้งมาให้ จึงดาวน์โหลดเองตอน build)
 set -euo pipefail
 
+# Flutter ต้องใช้ unzip ตอนดาวน์โหลด Dart SDK
+if ! command -v unzip >/dev/null 2>&1; then
+  (dnf install -y unzip || yum install -y unzip) >/dev/null
+fi
+
 FLUTTER_DIR="${HOME}/flutter"
 if [ ! -x "${FLUTTER_DIR}/bin/flutter" ]; then
   git clone https://github.com/flutter/flutter.git -b stable --depth 1 "${FLUTTER_DIR}"
