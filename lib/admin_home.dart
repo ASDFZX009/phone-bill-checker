@@ -281,6 +281,7 @@ class _MonthlyBillsTabState extends State<MonthlyBillsTab> {
   List<Bill> _bills = [];
   bool _loading = true;
   bool _busy = false;
+  String _filter = 'all'; // all | unpaid | paid
 
   @override
   void initState() {
@@ -320,6 +321,10 @@ class _MonthlyBillsTabState extends State<MonthlyBillsTab> {
   }
 
   Future<void> _togglePaid(Bill b, bool paid) async {
+    if (!paid) {
+      final ok = await confirmDialog(context, 'ยกเลิกการชำระ', 'เปลี่ยนบิลของ ${b.customerName ?? phoneLabel(b.phone)} กลับเป็นยังไม่จ่าย?');
+      if (!ok) return;
+    }
     try {
       await db.from('bills').update({'paid_at': paid ? DateTime.now().toUtc().toIso8601String() : null}).eq('id', b.id);
       _load();
@@ -374,13 +379,24 @@ class _MonthlyBillsTabState extends State<MonthlyBillsTab> {
             ),
           ),
           const SizedBox(height: 12),
+          SegmentedButton<String>(
+            segments: [
+              ButtonSegment(value: 'all', label: Text('ทั้งหมด (${_bills.length})')),
+              ButtonSegment(value: 'unpaid', label: Text('ยังไม่จ่าย (${_bills.length - paidCount})')),
+              ButtonSegment(value: 'paid', label: Text('จ่ายแล้ว ($paidCount)')),
+            ],
+            selected: {_filter},
+            showSelectedIcon: false,
+            onSelectionChanged: (v) => setState(() => _filter = v.first),
+          ),
+          const SizedBox(height: 12),
           if (_loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
           if (!_loading && _bills.isEmpty)
             Padding(
               padding: const EdgeInsets.all(24),
               child: Center(child: Text('ยังไม่มีบิล${monthLabel(_month)} กด "ออกบิลให้ทุกเบอร์" เพื่อสร้าง')),
             ),
-          ..._bills.map((b) => Padding(
+          ..._bills.where((b) => _filter == 'all' || (_filter == 'paid') == b.paid).map((b) => Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Card(
                   child: SwitchListTile(

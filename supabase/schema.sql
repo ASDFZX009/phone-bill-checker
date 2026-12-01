@@ -44,6 +44,17 @@ create policy "admin all customers" on public.customers for all to authenticated
 create policy "admin all bills" on public.bills for all to authenticated using (public.is_admin()) with check (public.is_admin());
 create policy "admin read admins" on public.admins for select to authenticated using (public.is_admin());
 
+-- ฝั่งผู้ใช้เห็นชื่อแบบย่อนามสกุล (เช่น "ปิติ ย.") กันคนสุ่มเบอร์เพื่อดูชื่อเต็มของคนอื่น
+create or replace function public.mask_name(p_name text)
+returns text
+language sql immutable
+as $$
+  select case
+    when position(' ' in trim(p_name)) = 0 then trim(p_name)
+    else split_part(trim(p_name), ' ', 1) || ' ' || left(trim(substr(trim(p_name), position(' ' in trim(p_name)) + 1)), 1) || '.'
+  end;
+$$;
+
 -- ฝั่งผู้ใช้: ค้นหาด้วยเบอร์ได้ทีละเบอร์ ดูรายชื่อทั้งหมดไม่ได้
 create or replace function public.lookup_bills(p_phone text)
 returns json
@@ -53,7 +64,7 @@ as $$
   else json_build_object(
     'found', true,
     'phone', c.phone,
-    'name', c.name,
+    'name', public.mask_name(c.name),
     'package', c.package,
     'monthly_fee', c.monthly_fee,
     'bills', coalesce((
@@ -95,3 +106,4 @@ grant execute on function public.is_admin() to authenticated;
 
 -- เพิ่มอีเมล admin (แก้เป็นอีเมลของคุณ แล้วสร้างผู้ใช้อีเมลเดียวกันใน Authentication > Users)
 -- insert into public.admins (email) values ('your-email@example.com');
+

@@ -36,8 +36,30 @@ class _CustomerBillsPageState extends State<CustomerBillsPage> {
   }
 
   Future<void> _togglePaid(Bill b, bool paid) async {
+    if (!paid) {
+      final ok = await confirmDialog(context, 'ยกเลิกการชำระ', 'เปลี่ยนบิลเดือน${monthLabel(b.billMonth)} กลับเป็นยังไม่จ่าย?');
+      if (!ok) return;
+    }
     try {
       await db.from('bills').update({'paid_at': paid ? DateTime.now().toUtc().toIso8601String() : null}).eq('id', b.id);
+      _load();
+    } catch (e) {
+      if (mounted) showMsg(context, errorText(e), error: true);
+    }
+  }
+
+  /// รับชำระทุกบิลที่ค้างของเบอร์นี้ในครั้งเดียว
+  Future<void> _payAll(List<Bill> unpaid) async {
+    final total = unpaid.fold<double>(0, (s, b) => s + b.amount);
+    final ok = await confirmDialog(context, 'รับชำระทั้งหมด',
+        'บันทึกว่า ${c.name} จ่ายแล้ว ${unpaid.length} บิล รวม ${money(total)} บาท?');
+    if (!ok) return;
+    try {
+      await db
+          .from('bills')
+          .update({'paid_at': DateTime.now().toUtc().toIso8601String()})
+          .inFilter('id', unpaid.map((b) => b.id).toList());
+      if (mounted) showMsg(context, 'บันทึกการชำระ ${money(total)} บาทแล้ว');
       _load();
     } catch (e) {
       if (mounted) showMsg(context, errorText(e), error: true);
@@ -93,6 +115,14 @@ class _CustomerBillsPageState extends State<CustomerBillsPage> {
               const SizedBox(height: 8),
               Text('ค้างจ่ายเดือน: ${overdue.map((b) => monthShort(b.billMonth)).join(', ')}',
                   style: TextStyle(color: Colors.red.shade700, fontWeight: FontWeight.w600)),
+            ],
+            if (unpaid.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => _payAll(unpaid),
+                icon: const Icon(Icons.price_check),
+                label: Text('รับชำระยอดค้างทั้งหมด ${money(owed)} บาท'),
+              ),
             ],
             const SizedBox(height: 12),
             if (_loading) const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator())),

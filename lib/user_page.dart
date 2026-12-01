@@ -181,6 +181,10 @@ class _UserPageState extends State<UserPage> {
       ),
       const SizedBox(height: 12),
 
+      // สถานะ 6 เดือนล่าสุด
+      _timeline(),
+      const SizedBox(height: 12),
+
       // ยอดค้างชำระ
       Card(
         color: tone.withValues(alpha: 0.08),
@@ -244,6 +248,51 @@ class _UserPageState extends State<UserPage> {
       ...paid.map(_paidTile),
       const SizedBox(height: 24),
     ];
+  }
+
+  /// แถบสถานะ 6 เดือนล่าสุด: เขียว = จ่ายแล้ว, แดง = เกินกำหนด, ส้ม = รอชำระ, เทา = ไม่มีบิล
+  Widget _timeline() {
+    final now = DateTime.now();
+    final months = List.generate(6, (i) => DateTime(now.year, now.month - 5 + i, 1));
+    final byMonth = {for (final b in _bills) DateTime(b.billMonth.year, b.billMonth.month, 1): b};
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('สถานะ 6 เดือนล่าสุด', style: TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 10),
+          Row(
+            children: months.map((m) {
+              final b = byMonth[m];
+              final (Color bg, Color fg, IconData icon, String label) = b == null
+                  ? (Colors.grey.shade200, Colors.grey.shade700, Icons.remove, 'ไม่มีบิล')
+                  : b.paid
+                      ? (Colors.green.shade100, Colors.green.shade800, Icons.check, 'จ่ายแล้ว')
+                      : b.overdue
+                          ? (Colors.red.shade100, Colors.red.shade800, Icons.close, 'ค้างจ่าย')
+                          : (Colors.orange.shade100, const Color(0xFF92400E), Icons.schedule, 'รอชำระ');
+              return Expanded(
+                child: Tooltip(
+                  message: '${monthLabel(m)}: $label',
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: Column(children: [
+                      Container(
+                        height: 40,
+                        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
+                        child: Icon(icon, color: fg, size: 20, semanticLabel: label),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(thaiMonthsShort[m.month - 1], style: const TextStyle(fontSize: 12)),
+                    ]),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ]),
+      ),
+    );
   }
 
   Widget _section(String title, IconData icon, int count) => Padding(
