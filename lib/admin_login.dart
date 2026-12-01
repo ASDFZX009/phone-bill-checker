@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'admin_home.dart';
 import 'util.dart';
 
+/// บัญชีสำหรับอาจารย์ตรวจงาน (สร้างไว้ใน Supabase > Authentication และอยู่ในตาราง admins)
+const teacherEmail = 'teacher@phonebill.test';
+
 class AdminLoginPage extends StatefulWidget {
   const AdminLoginPage({super.key});
 
@@ -76,6 +79,27 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: Text(_loading ? 'กำลังเข้าสู่ระบบ...' : 'เข้าสู่ระบบ'),
+                ),
+              ),
+              const SizedBox(height: 24),
+              Card(
+                color: Theme.of(context).colorScheme.secondaryContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('สำหรับอาจารย์ / ผู้ตรวจงาน', style: TextStyle(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 4),
+                    const Text('ใช้บัญชีผู้ตรวจ $teacherEmail\nรหัสผ่านแจ้งไว้ในงานที่ส่ง'),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () => setState(() {
+                        _email.text = teacherEmail;
+                        _error = null;
+                      }),
+                      icon: const Icon(Icons.school_outlined),
+                      label: const Text('ใส่อีเมลผู้ตรวจ'),
+                    ),
+                  ]),
                 ),
               ),
             ],

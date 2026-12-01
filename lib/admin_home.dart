@@ -8,6 +8,21 @@ import 'util.dart';
 class AdminHome extends StatelessWidget {
   const AdminHome({super.key});
 
+  /// ล้างข้อมูลแล้วใส่ลูกค้าตัวอย่าง 5 เบอร์กลับมา (สำหรับทดสอบ/ตรวจงาน)
+  Future<void> _resetDemo(BuildContext context) async {
+    final ok = await confirmDialog(context, 'คืนข้อมูลตัวอย่าง',
+        'ลบลูกค้าและบิลทั้งหมด แล้วใส่ข้อมูลตัวอย่าง 5 เบอร์ (0810000001–0810000005) กลับมาแทน?');
+    if (!ok || !context.mounted) return;
+    try {
+      await db.rpc('reset_demo_data');
+      if (!context.mounted) return;
+      showMsg(context, 'คืนข้อมูลตัวอย่างแล้ว');
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const AdminHome()));
+    } catch (e) {
+      if (context.mounted) showMsg(context, errorText(e), error: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
@@ -16,6 +31,11 @@ class AdminHome extends StatelessWidget {
         appBar: AppBar(
           title: const Text('ผู้ดูแลระบบ'),
           actions: [
+            IconButton(
+              tooltip: 'คืนข้อมูลตัวอย่าง',
+              icon: const Icon(Icons.restart_alt),
+              onPressed: () => _resetDemo(context),
+            ),
             IconButton(
               tooltip: 'ออกจากระบบ',
               icon: const Icon(Icons.logout),

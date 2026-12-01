@@ -107,3 +107,49 @@ grant execute on function public.is_admin() to authenticated;
 -- เพิ่มอีเมล admin (แก้เป็นอีเมลของคุณ แล้วสร้างผู้ใช้อีเมลเดียวกันใน Authentication > Users)
 -- insert into public.admins (email) values ('your-email@example.com');
 
+
+-- บัญชีผู้ตรวจงาน (สร้างผู้ใช้อีเมลนี้ใน Authentication > Users ด้วย)
+insert into public.admins (email) values ('teacher@phonebill.test') on conflict do nothing;
+
+-- admin: คืนข้อมูลตัวอย่าง (ลบข้อมูลทั้งหมด แล้วใส่ลูกค้า 5 เบอร์และบิลย้อนหลัง 5 เดือน)
+create or replace function public.reset_demo_data()
+returns void
+language plpgsql security definer set search_path = public
+as $$
+declare
+  cur date := date_trunc('month', now() at time zone 'Asia/Bangkok')::date;
+  m0 date := (cur - interval '5 months')::date;
+begin
+  if not public.is_admin() then
+    raise exception 'เฉพาะผู้ดูแลระบบเท่านั้น';
+  end if;
+
+  delete from public.bills where true;
+  delete from public.customers where true;
+
+  insert into public.customers (phone, name, package, monthly_fee) values
+   ('0810000001','สมชาย ใจดี','รายเดือน 399',399),
+   ('0810000002','สมหญิง รักเรียน','รายเดือน 599',599),
+   ('0810000003','มานะ ขยันยิ่ง','รายเดือน 299',299),
+   ('0810000004','ปิติ ยินดี','รายเดือน 899',899),
+   ('0810000005','ชูใจ สดใส','รายเดือน 399',399);
+
+  insert into public.bills (phone, bill_month, amount, due_date, paid_at)
+  select c.phone, m::date,
+         c.monthly_fee + case when c.phone = '0810000004' and m = m0 + interval '2 months' then 120 else 0 end,
+         (m + interval '1 month')::date + 14,
+         case
+           when c.phone = '0810000001' then (m + interval '1 month')::date + 5
+           when c.phone = '0810000002' and m < m0 + interval '3 months' then (m + interval '1 month')::date + 10
+           when c.phone = '0810000003' and m < m0 + interval '1 month' then (m + interval '1 month')::date + 3
+           when c.phone = '0810000004' and m <> m0 + interval '2 months' and m < m0 + interval '4 months' then (m + interval '1 month')::date + 7
+           when c.phone = '0810000005' and m < m0 + interval '4 months' then (m + interval '1 month')::date + 1
+         end
+  from public.customers c
+  cross join generate_series(m0, (cur - interval '1 month')::date, interval '1 month') m
+  where not (c.phone = '0810000001' and m = (cur - interval '1 month')::date);
+end;
+$$;
+
+revoke all on function public.reset_demo_data() from public, anon;
+grant execute on function public.reset_demo_data() to authenticated;
