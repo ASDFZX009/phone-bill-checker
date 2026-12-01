@@ -3,9 +3,8 @@ import 'package:flutter/material.dart';
 import 'admin_home.dart';
 import 'util.dart';
 
-/// บัญชีสำหรับอาจารย์ตรวจงาน (สร้างไว้ใน Supabase > Authentication และอยู่ในตาราง admins)
-const teacherEmail = 'teacher@phonebill.test';
-
+/// เข้าสู่ระบบผู้ดูแลด้วยรหัสอย่างเดียว (ไม่ต้องใช้อีเมล)
+/// ครั้งแรกที่ยังไม่มีรหัส จะเป็นหน้าตั้งรหัสผู้ดูแล
 class AdminLoginPage extends StatefulWidget {
   const AdminLoginPage({super.key});
 
@@ -14,30 +13,84 @@ class AdminLoginPage extends StatefulWidget {
 }
 
 class _AdminLoginPageState extends State<AdminLoginPage> {
-  final _email = TextEditingController();
-  final _pass = TextEditingController();
+  final _code = TextEditingController();
+  final _confirm = TextEditingController();
+  bool? _hasCode; // null = กำลังตรวจ
   bool _loading = false;
+  bool _show = false;
   String? _error;
 
+  @override
+  void initState() {
+    super.initState();
+    _checkStatus();
+  }
+
+  Future<void> _checkStatus() async {
+    try {
+      final res = Map<String, dynamic>.from(await db.rpc('admin_status') as Map);
+      setState(() => _hasCode = res['has_code'] == true);
+    } catch (e) {
+      setState(() {
+        _hasCode = true;
+        _error = 'เชื่อมต่อไม่สำเร็จ: ${errorText(e)}';
+      });
+    }
+  }
+
+  void _enter(String code) {
+    AdminSession.code = code;
+    Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const AdminHome()));
+  }
+
   Future<void> _login() async {
+    final code = _code.text;
+    if (code.isEmpty) {
+      setState(() => _error = 'กรุณาใส่รหัสผู้ดูแล');
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      await db.auth.signInWithPassword(email: _email.text.trim(), password: _pass.text);
-      final isAdmin = await db.rpc('is_admin');
-      if (isAdmin != true) {
-        await db.auth.signOut();
-        setState(() => _error = 'บัญชีนี้ไม่ใช่ผู้ดูแลระบบ');
-        return;
-      }
+      final res = Map<String, dynamic>.from(await db.rpc('admin_login', params: {'p_code': code}) as Map);
       if (!mounted) return;
-      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const AdminHome()));
+      if (res['ok'] == true) {
+        _enter(code);
+      } else {
+        setState(() => _error = res['locked'] == true
+            ? 'ใส่รหัสผิดหลายครั้งเกินไป กรุณารอ 10 นาทีแล้วลองใหม่'
+            : 'รหัสผู้ดูแลไม่ถูกต้อง');
+      }
     } catch (e) {
-      setState(() => _error = e.toString().contains('Invalid login')
-          ? 'อีเมลหรือรหัสผ่านไม่ถูกต้อง'
-          : errorText(e));
+      setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _setup() async {
+    final code = _code.text;
+    if (code.length < 6) {
+      setState(() => _error = 'รหัสต้องมีอย่างน้อย 6 ตัวอักษร');
+      return;
+    }
+    if (code != _confirm.text) {
+      setState(() => _error = 'รหัสทั้งสองช่องไม่ตรงกัน');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      await db.rpc('admin_setup', params: {'p_code': code});
+      if (!mounted) return;
+      showMsg(context, 'ตั้งรหัสผู้ดูแลแล้ว');
+      _enter(code);
+    } catch (e) {
+      setState(() => _error = errorText(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -45,67 +98,75 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
 
   @override
   Widget build(BuildContext context) {
+    final setup = _hasCode == false;
     return Scaffold(
-      appBar: AppBar(title: const Text('เข้าสู่ระบบผู้ดูแล')),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 400),
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.all(24),
-            children: [
-              Icon(Icons.admin_panel_settings, size: 64, color: Theme.of(context).colorScheme.primary),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _email,
-                keyboardType: TextInputType.emailAddress,
-                autofillHints: const [AutofillHints.email],
-                decoration: const InputDecoration(labelText: 'อีเมล', prefixIcon: Icon(Icons.email_outlined)),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _pass,
-                obscureText: true,
-                decoration: const InputDecoration(labelText: 'รหัสผ่าน', prefixIcon: Icon(Icons.lock_outline)),
-                onSubmitted: (_) => _login(),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(_error!, style: TextStyle(color: Colors.red.shade700)),
-              ],
-              const SizedBox(height: 20),
-              FilledButton(
-                onPressed: _loading ? null : _login,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Text(_loading ? 'กำลังเข้าสู่ระบบ...' : 'เข้าสู่ระบบ'),
-                ),
-              ),
-              const SizedBox(height: 24),
-              Card(
-                color: Theme.of(context).colorScheme.secondaryContainer,
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    const Text('สำหรับอาจารย์ / ผู้ตรวจงาน', style: TextStyle(fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 4),
-                    const Text('ใช้บัญชีผู้ตรวจ $teacherEmail\nรหัสผ่านแจ้งไว้ในงานที่ส่ง'),
-                    const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      onPressed: () => setState(() {
-                        _email.text = teacherEmail;
-                        _error = null;
-                      }),
-                      icon: const Icon(Icons.school_outlined),
-                      label: const Text('ใส่อีเมลผู้ตรวจ'),
+      appBar: AppBar(title: Text(setup ? 'ตั้งรหัสผู้ดูแล' : 'เข้าสู่ระบบผู้ดูแล')),
+      body: _hasCode == null
+          ? const Center(child: CircularProgressIndicator())
+          : Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 400),
+                child: ListView(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.all(24),
+                  children: [
+                    Icon(setup ? Icons.key : Icons.admin_panel_settings,
+                        size: 64, color: Theme.of(context).colorScheme.primary),
+                    const SizedBox(height: 12),
+                    Text(
+                      setup
+                          ? 'ยังไม่มีรหัสผู้ดูแล ตั้งรหัสสำหรับเข้าหน้า Admin (อย่างน้อย 6 ตัวอักษร)'
+                          : 'ใส่รหัสผู้ดูแลเพื่อจัดการลูกค้าและบิล',
+                      textAlign: TextAlign.center,
                     ),
-                  ]),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _code,
+                      obscureText: !_show,
+                      autofocus: true,
+                      decoration: InputDecoration(
+                        labelText: setup ? 'รหัสใหม่' : 'รหัสผู้ดูแล',
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        suffixIcon: IconButton(
+                          tooltip: _show ? 'ซ่อนรหัส' : 'แสดงรหัส',
+                          icon: Icon(_show ? Icons.visibility_off : Icons.visibility),
+                          onPressed: () => setState(() => _show = !_show),
+                        ),
+                      ),
+                      onSubmitted: (_) {
+                        if (!setup) _login();
+                      },
+                    ),
+                    if (setup) ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _confirm,
+                        obscureText: !_show,
+                        decoration: const InputDecoration(labelText: 'ยืนยันรหัสใหม่', prefixIcon: Icon(Icons.lock_outline)),
+                        onSubmitted: (_) => _setup(),
+                      ),
+                    ],
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_error!, style: TextStyle(color: Colors.red.shade700)),
+                    ],
+                    const SizedBox(height: 20),
+                    FilledButton(
+                      onPressed: _loading ? null : (setup ? _setup : _login),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Text(_loading ? 'กำลังตรวจสอบ...' : (setup ? 'ตั้งรหัสและเข้าสู่ระบบ' : 'เข้าสู่ระบบ')),
+                      ),
+                    ),
+                    if (!setup) ...[
+                      const SizedBox(height: 16),
+                      const Text('สำหรับอาจารย์ / ผู้ตรวจงาน: ใช้รหัสผู้ดูแลที่แจ้งไว้ในงานที่ส่ง',
+                          textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: Colors.black54)),
+                    ],
+                  ],
                 ),
               ),
-            ],
-          ),
-        ),
-      ),
+            ),
     );
   }
 }

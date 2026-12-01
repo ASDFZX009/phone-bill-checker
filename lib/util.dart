@@ -3,6 +3,19 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 SupabaseClient get db => Supabase.instance.client;
 
+/// รหัสผู้ดูแลที่ใส่ตอนเข้าสู่ระบบ (เก็บในหน่วยความจำเท่านั้น ปิดแอป/รีเฟรชแล้วต้องใส่ใหม่)
+class AdminSession {
+  static String? code;
+  static bool get loggedIn => code != null;
+}
+
+/// เรียกฟังก์ชัน admin ในฐานข้อมูล โดยแนบรหัสผู้ดูแลไปทุกครั้ง
+Future<dynamic> adminRpc(String fn, [Map<String, dynamic> params = const {}]) =>
+    db.rpc(fn, params: {'p_code': AdminSession.code, ...params});
+
+List<Map<String, dynamic>> asRows(dynamic res) =>
+    (res as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+
 const thaiMonthsFull = [
   'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
   'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม',

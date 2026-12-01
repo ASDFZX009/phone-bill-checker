@@ -26,7 +26,7 @@ class _CustomerBillsPageState extends State<CustomerBillsPage> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final rows = await db.from('bills').select().eq('phone', c.phone).order('bill_month', ascending: false);
+      final rows = asRows(await adminRpc('admin_bills', {'p_phone': c.phone}));
       setState(() => _bills = rows.map(Bill.fromJson).toList());
     } catch (e) {
       if (mounted) showMsg(context, errorText(e), error: true);
@@ -41,7 +41,7 @@ class _CustomerBillsPageState extends State<CustomerBillsPage> {
       if (!ok) return;
     }
     try {
-      await db.from('bills').update({'paid_at': paid ? DateTime.now().toUtc().toIso8601String() : null}).eq('id', b.id);
+      await adminRpc('admin_set_paid', {'p_ids': [b.id], 'p_paid': paid});
       _load();
     } catch (e) {
       if (mounted) showMsg(context, errorText(e), error: true);
@@ -55,10 +55,7 @@ class _CustomerBillsPageState extends State<CustomerBillsPage> {
         'บันทึกว่า ${c.name} จ่ายแล้ว ${unpaid.length} บิล รวม ${money(total)} บาท?');
     if (!ok) return;
     try {
-      await db
-          .from('bills')
-          .update({'paid_at': DateTime.now().toUtc().toIso8601String()})
-          .inFilter('id', unpaid.map((b) => b.id).toList());
+      await adminRpc('admin_set_paid', {'p_ids': unpaid.map((b) => b.id).toList(), 'p_paid': true});
       if (mounted) showMsg(context, 'บันทึกการชำระ ${money(total)} บาทแล้ว');
       _load();
     } catch (e) {
@@ -75,7 +72,7 @@ class _CustomerBillsPageState extends State<CustomerBillsPage> {
     final ok = await confirmDialog(context, 'ลบบิล', 'ลบบิลเดือน${monthLabel(b.billMonth)} ยอด ${money(b.amount)} บาท?');
     if (!ok) return;
     try {
-      await db.from('bills').delete().eq('id', b.id);
+      await adminRpc('admin_delete_bill', {'p_id': b.id});
       _load();
     } catch (e) {
       if (mounted) showMsg(context, errorText(e), error: true);
@@ -201,13 +198,14 @@ class _BillDialogState extends State<BillDialog> {
     final amount = double.tryParse(_amount.text.trim());
     if (amount == null || amount < 0) { setState(() => _error = 'ยอดเงินต้องเป็นตัวเลข'); return; }
     setState(() => _saving = true);
-    final data = {'bill_month': isoDate(_month), 'amount': amount, 'due_date': isoDate(_due)};
     try {
-      if (widget.bill == null) {
-        await db.from('bills').insert({'phone': widget.customer.phone, ...data});
-      } else {
-        await db.from('bills').update(data).eq('id', widget.bill!.id);
-      }
+      await adminRpc('admin_save_bill', {
+        'p_id': widget.bill?.id,
+        'p_phone': widget.customer.phone,
+        'p_bill_month': isoDate(_month),
+        'p_amount': amount,
+        'p_due_date': isoDate(_due),
+      });
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       setState(() {

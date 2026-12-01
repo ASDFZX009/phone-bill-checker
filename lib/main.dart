@@ -5,6 +5,7 @@ import 'admin_home.dart';
 import 'admin_login.dart';
 import 'config.dart';
 import 'user_page.dart';
+import 'util.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -37,10 +38,9 @@ class HomeShell extends StatelessWidget {
   const HomeShell({super.key});
 
   void _openAdmin(BuildContext context) {
-    final loggedIn = Supabase.instance.client.auth.currentSession != null;
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => loggedIn ? const AdminHome() : const AdminLoginPage()),
+      MaterialPageRoute(builder: (_) => AdminSession.loggedIn ? const AdminHome() : const AdminLoginPage()),
     );
   }
 

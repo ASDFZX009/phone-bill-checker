@@ -14,7 +14,7 @@ class AdminHome extends StatelessWidget {
         'ลบลูกค้าและบิลทั้งหมด แล้วใส่ข้อมูลตัวอย่าง 5 เบอร์ (0810000001–0810000005) กลับมาแทน?');
     if (!ok || !context.mounted) return;
     try {
-      await db.rpc('reset_demo_data');
+      await adminRpc('admin_reset_demo');
       if (!context.mounted) return;
       showMsg(context, 'คืนข้อมูลตัวอย่างแล้ว');
       Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const AdminHome()));
@@ -37,11 +37,16 @@ class AdminHome extends StatelessWidget {
               onPressed: () => _resetDemo(context),
             ),
             IconButton(
+              tooltip: 'เปลี่ยนรหัสผู้ดูแล',
+              icon: const Icon(Icons.key_outlined),
+              onPressed: () => showDialog(context: context, builder: (_) => const ChangeCodeDialog()),
+            ),
+            IconButton(
               tooltip: 'ออกจากระบบ',
               icon: const Icon(Icons.logout),
-              onPressed: () async {
-                await db.auth.signOut();
-                if (context.mounted) Navigator.pop(context);
+              onPressed: () {
+                AdminSession.code = null;
+                Navigator.pop(context);
               },
             ),
           ],
@@ -81,8 +86,8 @@ class _CustomersTabState extends State<CustomersTab> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final cs = await db.from('customers').select().order('phone');
-      final bs = await db.from('bills').select('id, phone, bill_month, amount, due_date, paid_at').isFilter('paid_at', null);
+      final cs = asRows(await adminRpc('admin_customers'));
+      final bs = asRows(await adminRpc('admin_bills', {'p_unpaid_only': true}));
       final owed = <String, double>{};
       final overdue = <String, int>{};
       for (final row in bs) {
@@ -112,7 +117,7 @@ class _CustomersTabState extends State<CustomersTab> {
         'ลบ ${c.name} (${phoneLabel(c.phone)}) และบิลทั้งหมดของเบอร์นี้? ย้อนกลับไม่ได้');
     if (!ok) return;
     try {
-      await db.from('customers').delete().eq('phone', c.phone);
+      await adminRpc('admin_delete_customer', {'p_phone': c.phone});
       if (mounted) showMsg(context, 'ลบ ${c.name} แล้ว');
       _load();
     } catch (e) {
@@ -231,13 +236,14 @@ class _CustomerDialogState extends State<CustomerDialog> {
     if (_name.text.trim().isEmpty) { setState(() => _error = 'กรุณากรอกชื่อ'); return; }
     if (fee == null || fee < 0) { setState(() => _error = 'ค่าบริการรายเดือนต้องเป็นตัวเลข'); return; }
     setState(() => _saving = true);
-    final data = {'name': _name.text.trim(), 'package': _package.text.trim(), 'monthly_fee': fee};
     try {
-      if (widget.customer == null) {
-        await db.from('customers').insert({'phone': phone, ...data});
-      } else {
-        await db.from('customers').update(data).eq('phone', widget.customer!.phone);
-      }
+      await adminRpc('admin_save_customer', {
+        'p_phone': widget.customer?.phone ?? phone,
+        'p_name': _name.text.trim(),
+        'p_package': _package.text.trim(),
+        'p_monthly_fee': fee,
+        'p_is_new': widget.customer == null,
+      });
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       setState(() {
@@ -312,11 +318,8 @@ class _MonthlyBillsTabState extends State<MonthlyBillsTab> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final rows = await db
-          .from('bills')
-          .select('id, phone, bill_month, amount, due_date, paid_at, customers(name)')
-          .eq('bill_month', isoDate(_month))
-          .order('phone');
+      final rows = asRows(await adminRpc('admin_bills', {'p_month': isoDate(_month)}));
+      rows.sort((a, b) => (a['phone'] as String).compareTo(b['phone'] as String));
       setState(() => _bills = rows.map(Bill.fromJson).toList());
     } catch (e) {
       if (mounted) showMsg(context, errorText(e), error: true);
@@ -328,7 +331,7 @@ class _MonthlyBillsTabState extends State<MonthlyBillsTab> {
   Future<void> _createAll() async {
     setState(() => _busy = true);
     try {
-      final n = await db.rpc('create_month_bills', params: {'p_month': isoDate(_month), 'p_due_day': 15});
+      final n = await adminRpc('admin_create_month_bills', {'p_month': isoDate(_month), 'p_due_day': 15});
       if (mounted) {
         showMsg(context, n == 0 ? 'ทุกเบอร์มีบิลเดือนนี้แล้ว' : 'ออกบิล${monthLabel(_month)} ใหม่ $n รายการ');
       }
@@ -346,7 +349,7 @@ class _MonthlyBillsTabState extends State<MonthlyBillsTab> {
       if (!ok) return;
     }
     try {
-      await db.from('bills').update({'paid_at': paid ? DateTime.now().toUtc().toIso8601String() : null}).eq('id', b.id);
+      await adminRpc('admin_set_paid', {'p_ids': [b.id], 'p_paid': paid});
       _load();
     } catch (e) {
       if (mounted) showMsg(context, errorText(e), error: true);
@@ -446,4 +449,65 @@ class _MonthlyBillsTabState extends State<MonthlyBillsTab> {
         const SizedBox(height: 2),
         Text(value, style: TextStyle(fontWeight: FontWeight.bold, color: color)),
       ]);
+}
+
+class ChangeCodeDialog extends StatefulWidget {
+  const ChangeCodeDialog({super.key});
+
+  @override
+  State<ChangeCodeDialog> createState() => _ChangeCodeDialogState();
+}
+
+class _ChangeCodeDialogState extends State<ChangeCodeDialog> {
+  final _new = TextEditingController();
+  final _confirm = TextEditingController();
+  String? _error;
+  bool _saving = false;
+
+  Future<void> _save() async {
+    if (_new.text.length < 6) {
+      setState(() => _error = 'รหัสใหม่ต้องมีอย่างน้อย 6 ตัวอักษร');
+      return;
+    }
+    if (_new.text != _confirm.text) {
+      setState(() => _error = 'รหัสทั้งสองช่องไม่ตรงกัน');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await adminRpc('admin_change_code', {'p_new_code': _new.text});
+      AdminSession.code = _new.text;
+      if (!mounted) return;
+      Navigator.pop(context);
+      showMsg(context, 'เปลี่ยนรหัสผู้ดูแลแล้ว');
+    } catch (e) {
+      setState(() {
+        _saving = false;
+        _error = errorText(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('เปลี่ยนรหัสผู้ดูแล'),
+      content: SizedBox(
+        width: 340,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: _new, obscureText: true, decoration: const InputDecoration(labelText: 'รหัสใหม่ (อย่างน้อย 6 ตัว)')),
+          const SizedBox(height: 10),
+          TextField(controller: _confirm, obscureText: true, decoration: const InputDecoration(labelText: 'ยืนยันรหัสใหม่')),
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            Text(_error!, style: TextStyle(color: Colors.red.shade700)),
+          ],
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('ยกเลิก')),
+        FilledButton(onPressed: _saving ? null : _save, child: const Text('บันทึก')),
+      ],
+    );
+  }
 }
